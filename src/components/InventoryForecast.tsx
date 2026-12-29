@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import * as XLSX from 'xlsx'
 import MultiSelect from './MultiSelect'
 import type { ItemStock } from '@/lib/rackbeat'
 import { categoryFor, compareCategories } from '@/lib/categories'
@@ -332,6 +333,34 @@ export default function InventoryForecast() {
     return map
   }, [forecastOn, salesData, filteredItems, movIdx, dates, todayIdx])
 
+  // ── Stock count export (sorted by supplier) ─────────────────────────────────
+
+  function exportStockCount() {
+    const rows = [...filteredItems]
+      .sort((a, b) => {
+        const sa = a.default_supplier?.name ?? ''
+        const sb = b.default_supplier?.name ?? ''
+        // Items without a supplier go last
+        if (!sa !== !sb) return sa ? -1 : 1
+        if (sa !== sb) return sa.localeCompare(sb, 'da')
+        return a.number.localeCompare(b.number, 'da', { numeric: true })
+      })
+      .map((item) => ({
+        'Leverandør': item.default_supplier?.name ?? 'Ingen leverandør',
+        'Varenummer': item.number,
+        'Varenavn': item.name,
+        'Lagerstatus': item.stock_quantity,
+        'Optalt': '',
+      }))
+
+    const ws = XLSX.utils.json_to_sheet(rows)
+    ws['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 40 }, { wch: 12 }, { wch: 12 }]
+    ws['!autofilter'] = { ref: ws['!ref'] ?? 'A1' }
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Lageroptælling')
+    XLSX.writeFile(wb, `lageroptaelling_${localDateStr(new Date())}.xlsx`)
+  }
+
   // ── Render ──────────────────────────────────────────────────────────────────
 
   const COL_ITEM = 210
@@ -415,6 +444,13 @@ export default function InventoryForecast() {
               className="rounded-lg bg-[#C8A96E] px-5 py-2 text-sm font-semibold text-[#2B2318] hover:bg-[#e0c99a] disabled:opacity-50 transition-colors"
             >
               {loading ? 'Henter...' : 'Opdater'}
+            </button>
+            <button
+              onClick={exportStockCount}
+              disabled={filteredItems.length === 0}
+              className="rounded-lg border border-[#C8A96E] px-5 py-2 text-sm font-semibold text-[#C8A96E] hover:bg-[#C8A96E]/10 disabled:opacity-50 transition-colors"
+            >
+              Optællingsliste (Excel)
             </button>
             {mergedData && (
               <span className="text-xs text-[#a89070] ml-2 self-center">
