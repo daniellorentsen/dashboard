@@ -2,7 +2,6 @@
 
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import * as XLSX from 'xlsx'
 import MultiSelect from './MultiSelect'
 import type { ItemStock } from '@/lib/rackbeat'
 import { categoryFor, compareCategories } from '@/lib/categories'
@@ -335,30 +334,80 @@ export default function InventoryForecast() {
 
   // ── Stock count export (sorted by supplier) ─────────────────────────────────
 
-  function exportStockCount() {
-    const rows = [...filteredItems]
-      .sort((a, b) => {
-        const sa = a.default_supplier?.name ?? ''
-        const sb = b.default_supplier?.name ?? ''
-        // Items without a supplier go last
-        if (!sa !== !sb) return sa ? -1 : 1
-        if (sa !== sb) return sa.localeCompare(sb, 'da')
-        return a.number.localeCompare(b.number, 'da', { numeric: true })
-      })
-      .map((item) => ({
-        'Leverandør': item.default_supplier?.name ?? 'Ingen leverandør',
-        'Varenummer': item.number,
-        'Varenavn': item.name,
-        'Lagerstatus': item.stock_quantity,
-        'Optalt': '',
-      }))
+  async function exportStockCount() {
+    const items = [...filteredItems].sort((a, b) => {
+      const sa = a.default_supplier?.name ?? ''
+      const sb = b.default_supplier?.name ?? ''
+      // Items without a supplier go last
+      if (!sa !== !sb) return sa ? -1 : 1
+      if (sa !== sb) return sa.localeCompare(sb, 'da')
+      return a.number.localeCompare(b.number, 'da', { numeric: true })
+    })
 
-    const ws = XLSX.utils.json_to_sheet(rows)
-    ws['!cols'] = [{ wch: 28 }, { wch: 14 }, { wch: 40 }, { wch: 12 }, { wch: 12 }]
-    ws['!autofilter'] = { ref: ws['!ref'] ?? 'A1' }
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, 'Lageroptælling')
-    XLSX.writeFile(wb, `lageroptaelling_${localDateStr(new Date())}.xlsx`)
+    const ExcelJS = (await import('exceljs')).default
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('Lageroptælling', {
+      pageSetup: {
+        paperSize: 9, // A4
+        orientation: 'landscape',
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        horizontalCentered: true,
+        margins: { left: 0.4, right: 0.4, top: 0.6, bottom: 0.6, header: 0.3, footer: 0.3 },
+      },
+    })
+    ws.pageSetup.printTitlesRow = '1:1'
+
+    ws.columns = [
+      { key: 'supplier', width: 13 },
+      { key: 'number',   width: 20 },
+      { key: 'name',     width: 62 },
+      { key: 'stock',    width: 13 },
+      { key: 'count',    width: 13 },
+    ]
+
+    const big   = { name: 'Calibri', size: 14 }
+    const small = { name: 'Calibri', size: 8 }
+    const thin  = { style: 'thin' as const }
+    const border = { top: thin, left: thin, bottom: thin, right: thin }
+
+    const header = ws.addRow({
+      supplier: 'Leverandør', number: 'Varenummer', name: 'Varenavn', stock: 'Lagerstatus', count: 'Optalt',
+    })
+    for (const item of items) {
+      ws.addRow({
+        supplier: item.default_supplier?.name ?? 'Ingen leverandør',
+        number: item.number,
+        name: item.name,
+        stock: item.stock_quantity,
+        count: null,
+      })
+    }
+
+    ws.eachRow((row) => {
+      row.height = 21
+      row.eachCell({ includeEmpty: true }, (cell, col) => {
+        cell.border = border
+        cell.font = col === 3 && row !== header ? small : big
+        cell.alignment = {
+          vertical: 'bottom',
+          horizontal: col === 4 && row !== header ? 'right' : 'left',
+        }
+      })
+    })
+    // Item numbers like "0050" must stay text
+    ws.getColumn('number').numFmt = '@'
+
+    const buf = await wb.xlsx.writeBuffer()
+    const url = URL.createObjectURL(new Blob([buf], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `lageroptaelling_${localDateStr(new Date())}.xlsx`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   // ── Render ──────────────────────────────────────────────────────────────────
